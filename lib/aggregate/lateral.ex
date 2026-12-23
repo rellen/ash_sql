@@ -1278,44 +1278,6 @@ defmodule AshSql.Aggregate.Lateral do
 
             agg_query
 
-          %Ash.Resource.Calculation{
-            name: name,
-            calculation: {module, opts},
-            type: type,
-            constraints: constraints
-          } ->
-            {:ok, new_calc} = Ash.Query.Calculation.new(name, module, opts, type, constraints)
-            expression = module.expression(opts, new_calc.context)
-
-            expression =
-              Ash.Expr.fill_template(
-                expression,
-                actor: aggregate.context.actor,
-                tenant: aggregate.query.to_tenant,
-                args: %{},
-                context: aggregate.context
-              )
-
-            {:ok, expression} =
-              Ash.Filter.hydrate_refs(expression, %{
-                resource: aggregate.query.resource,
-                public?: false
-              })
-
-            expression =
-              Ash.Filter.move_to_relationship_path(expression, relationship_path)
-
-            {:ok, agg_query} =
-              AshSql.Calculation.add_calculations(
-                agg_query,
-                [{new_calc, expression}],
-                agg_query.__ash_bindings__.resource,
-                source_binding,
-                false
-              )
-
-            agg_query
-
           %Ash.Query.Calculation{
             module: module,
             opts: opts,
