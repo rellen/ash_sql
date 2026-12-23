@@ -1296,21 +1296,14 @@ defmodule AshSql.Aggregate.Lateral do
                 context: aggregate.context
               )
 
-            expression =
-              if Enum.empty?(relationship_path) do
-                expression
-              else
-                Ash.Filter.move_to_relationship_path(
-                  expression,
-                  relationship_path
-                )
-              end
-
             {:ok, expression} =
               Ash.Filter.hydrate_refs(expression, %{
-                resource: agg_query.__ash_bindings__.resource,
+                resource: aggregate.query.resource,
                 public?: false
               })
+
+            expression =
+              Ash.Filter.move_to_relationship_path(expression, relationship_path)
 
             {:ok, agg_query} =
               AshSql.Calculation.add_calculations(
@@ -1339,21 +1332,15 @@ defmodule AshSql.Aggregate.Lateral do
                 context: context.source_context
               )
 
-            expression =
-              if Enum.empty?(relationship_path) do
-                expression
-              else
-                Ash.Filter.move_to_relationship_path(
-                  expression,
-                  relationship_path
-                )
-              end
-
+            # Hydrate before moving. A call that is not hydrated yet loses the path it is moved to.
             {:ok, expression} =
               Ash.Filter.hydrate_refs(expression, %{
-                resource: agg_query.__ash_bindings__.resource,
+                resource: aggregate.query.resource,
                 public?: false
               })
+
+            expression =
+              Ash.Filter.move_to_relationship_path(expression, relationship_path)
 
             {:ok, agg_query} =
               AshSql.Calculation.add_calculations(
