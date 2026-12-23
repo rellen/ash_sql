@@ -139,6 +139,79 @@ defmodule AshSql.AggregateTest do
     end
   end
 
+  defmodule Media do
+    use Ash.Resource, domain: AshSql.AggregateTest.Domain, data_layer: SqlDataLayer
+
+    attributes do
+      integer_primary_key(:id)
+      attribute(:duration, :integer)
+      attribute(:album_id, :integer)
+    end
+
+    actions do
+      defaults([:read])
+    end
+  end
+
+  defmodule Track do
+    use Ash.Resource, domain: AshSql.AggregateTest.Domain, data_layer: SqlDataLayer
+
+    attributes do
+      integer_primary_key(:id)
+      attribute(:plays, :integer)
+      attribute(:album_id, :integer)
+    end
+
+    relationships do
+      belongs_to(:media, Media, attribute_type: :integer)
+    end
+
+    calculations do
+      calculate(:known_plays, :integer, expr(if is_nil(plays), do: 0, else: plays))
+      calculate(:play_time, :integer, expr(plays * media.duration))
+      calculate(:media_count, :integer, expr(count(media) + 1))
+    end
+
+    actions do
+      defaults([:read])
+    end
+  end
+
+  defmodule Album do
+    use Ash.Resource, domain: AshSql.AggregateTest.Domain, data_layer: SqlDataLayer
+
+    attributes do
+      integer_primary_key(:id)
+      attribute(:artist_id, :integer)
+    end
+
+    relationships do
+      has_many(:tracks, Track, destination_attribute: :album_id)
+      # Shares its name with `Track.media`
+      has_many(:media, Media, destination_attribute: :album_id)
+    end
+
+    actions do
+      defaults([:read])
+    end
+  end
+
+  defmodule Artist do
+    use Ash.Resource, domain: AshSql.AggregateTest.Domain, data_layer: SqlDataLayer
+
+    attributes do
+      integer_primary_key(:id)
+    end
+
+    relationships do
+      has_many(:albums, Album, destination_attribute: :artist_id)
+    end
+
+    actions do
+      defaults([:read])
+    end
+  end
+
   defmodule Comment do
     use Ash.Resource, domain: AshSql.AggregateTest.Domain, data_layer: Ash.DataLayer.Ets
 
@@ -191,6 +264,10 @@ defmodule AshSql.AggregateTest do
       resource(Ticket)
       resource(Seat)
       resource(Venue)
+      resource(Media)
+      resource(Track)
+      resource(Album)
+      resource(Artist)
     end
   end
 
@@ -638,6 +715,40 @@ defmodule AshSql.AggregateTest do
     end
   end
 
+  describe "aggregates over calculations" do
+    for kind <- [:count, :first] do
+      test "#{kind} resolves the calculation on the last resource of the path" do
+        query = tracks_aggregate_query(unquote(kind), field: :known_plays)
+
+        assert subquery_joins(query) == [inner: [:tracks]]
+      end
+
+      test "#{kind} attaches the calculation's inline aggregates to the last resource of the path" do
+        query = tracks_aggregate_query(unquote(kind), field: :media_count)
+
+        assert subquery_joins(query) == [inner: [:tracks], aggregate: [:tracks]]
+      end
+    end
+
+    test "the calculation's relationships are joined from the last resource of the path" do
+      query = tracks_aggregate_query(:count, field: :play_time)
+
+      assert subquery_joins(query) == [inner: [:tracks], left: [:tracks, :media]]
+    end
+
+    # The filter joins `Track.media`, so joining `Album.media` for the calculation does not raise.
+    # It multiplies the aggregated rows instead.
+    test "the calculation's relationships are not joined from the first resource of the path" do
+      query =
+        tracks_aggregate_query(:count,
+          field: :play_time,
+          query: Ash.Query.filter(Track, media.duration > 0)
+        )
+
+      assert subquery_joins(query) == [inner: [:tracks], left: [:tracks, :media]]
+    end
+  end
+
   describe "distinct wrapped in a join" do
     test "a sort by an already loaded aggregate joins the aggregate in the outer query" do
       {:ok, aggregate} = Ash.Query.Aggregate.new(Venue, :seat_count, :count, path: [:seats])
@@ -663,6 +774,26 @@ defmodule AshSql.AggregateTest do
       Ash.Query.Aggregate.new(Venue, name, kind, [path: [:seats], tenant: "acme"] ++ opts)
 
     aggregate
+  end
+
+  defp tracks_aggregate_query(kind, opts) do
+    {:ok, aggregate} =
+      Ash.Query.Aggregate.new(Artist, :of_tracks, kind, [path: [:albums, :tracks]] ++ opts)
+
+    {:ok, query} =
+      Artist |> Ash.Query.for_read(:read, %{}, actor: %{id: 1}) |> Ash.Query.data_layer_query()
+
+    {:ok, query} = AshSql.Aggregate.add_aggregates(query, [aggregate], Artist, true, 0)
+    query
+  end
+
+  # What is joined in the subquery of a query's only aggregate, and at which relationship path.
+  defp subquery_joins(%{joins: [%{qual: :left_lateral, source: source}]}) do
+    %{from: %{source: %Ecto.SubQuery{query: related}}} = source
+
+    for {_, %{type: type, path: path}} <- Enum.sort(related.__ash_bindings__.bindings),
+        type != :root,
+        do: {type, path}
   end
 
   defp aggregate_join(query, name) do
