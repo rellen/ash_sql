@@ -1623,7 +1623,7 @@ defmodule AshSql.Aggregate.Lateral do
       %Ash.Query.Ref{
         attribute: field,
         relationship_path: relationship_path,
-        resource: resource
+        resource: aggregate.query.resource
       }
 
     with true <- join_filters == %{},
