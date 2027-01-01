@@ -192,6 +192,10 @@ defmodule AshSql.AggregateTest do
       has_many(:media, Media, destination_attribute: :album_id)
     end
 
+    calculations do
+      calculate(:track_plays, :integer, expr(tracks.plays))
+    end
+
     actions do
       defaults([:read])
     end
@@ -755,6 +759,26 @@ defmodule AshSql.AggregateTest do
 
       assert subquery_joins(query) == [inner: [:tracks], first_aggregate: [:tracks, :media]]
     end
+
+    test "a calculation that joins a to many relationship is not grouped with other aggregates" do
+      query =
+        artist_query([
+          artist_aggregate(:album_count, :count, path: [:albums]),
+          artist_aggregate(:track_plays_count, :count, path: [:albums], field: :track_plays)
+        ])
+
+      assert [_, _] = query.joins
+    end
+
+    test "a calculation that joins a to one relationship is grouped with other aggregates" do
+      query =
+        artist_query([
+          artist_aggregate(:track_count, :count, path: [:albums, :tracks]),
+          artist_aggregate(:play_time_count, :count, path: [:albums, :tracks], field: :play_time)
+        ])
+
+      assert [_] = query.joins
+    end
   end
 
   describe "distinct wrapped in a join" do
@@ -785,13 +809,19 @@ defmodule AshSql.AggregateTest do
   end
 
   defp tracks_aggregate_query(kind, opts) do
-    {:ok, aggregate} =
-      Ash.Query.Aggregate.new(Artist, :of_tracks, kind, [path: [:albums, :tracks]] ++ opts)
+    artist_query([artist_aggregate(:of_tracks, kind, [path: [:albums, :tracks]] ++ opts)])
+  end
 
+  defp artist_aggregate(name, kind, opts) do
+    {:ok, aggregate} = Ash.Query.Aggregate.new(Artist, name, kind, opts)
+    aggregate
+  end
+
+  defp artist_query(aggregates) do
     {:ok, query} =
       Artist |> Ash.Query.for_read(:read, %{}, actor: %{id: 1}) |> Ash.Query.data_layer_query()
 
-    {:ok, query} = AshSql.Aggregate.add_aggregates(query, [aggregate], Artist, true, 0)
+    {:ok, query} = AshSql.Aggregate.add_aggregates(query, aggregates, Artist, true, 0)
     query
   end
 

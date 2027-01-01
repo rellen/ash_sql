@@ -1504,7 +1504,7 @@ defmodule AshSql.Aggregate.Lateral do
 
   def can_group?(resource, aggregate, query) do
     can_group_kind?(aggregate, resource, query) && !has_exists?(aggregate) &&
-      !references_to_many_relationships?(aggregate) &&
+      !references_to_many_relationships?(aggregate, query) &&
       !optimizable_first_aggregate?(resource, aggregate, query) &&
       !limit_one_first_aggregate?(resource, aggregate) &&
       !Ash.Filter.has_parent_expr?(aggregate.query.filter)
@@ -1515,14 +1515,27 @@ defmodule AshSql.Aggregate.Lateral do
   # 1. group up the ones that do join relationships by the relationships they join
   # 2. potentially group them all up that join to relationships and just join to all the relationships
   # but this method is predictable and easy so we're starting by just not grouping them
-  defp references_to_many_relationships?(aggregate) do
+  defp references_to_many_relationships?(aggregate, query) do
     if aggregate.query do
-      aggregate.query.filter
-      |> Ash.Filter.relationship_paths()
+      [aggregate.query.filter, read_field_ref(aggregate, query)]
+      |> Enum.flat_map(&Ash.Filter.relationship_paths/1)
       |> Enum.any?(&to_many_path?(aggregate.query.resource, &1))
     else
       false
     end
+  end
+
+  # A count of a resource with no primary key has no field.
+  defp read_field_ref(%{field: nil}, _query), do: nil
+
+  defp read_field_ref(aggregate, query) do
+    resource = aggregate.query.resource
+
+    %Ash.Query.Ref{
+      attribute: aggregate_field(aggregate, resource, query),
+      relationship_path: [],
+      resource: resource
+    }
   end
 
   defp to_many_path?(_resource, []), do: false
