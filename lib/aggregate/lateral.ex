@@ -1108,7 +1108,8 @@ defmodule AshSql.Aggregate.Lateral do
            query,
            resource,
            path ++ aggregate.relationship_path,
-           join_filters
+           join_filters,
+           path
          ) do
       {:ok, query, relationship_bindings} ->
         ref =

@@ -274,12 +274,20 @@ defmodule AshSql.Join do
     |> Map.new(fn {path, aggregates} -> {path, Enum.uniq(aggregates)} end)
   end
 
+  # `from_path` is the start of `relationship_path` that the query can read from already.
+  # Joining a to many relationship of it again would multiply the query's rows.
   @doc false
-  def join_relationship_path(query, resource, relationship_path, join_filters) do
-    relationships = relationship_path_to_relationships(resource, relationship_path)
+  def join_relationship_path(query, resource, relationship_path, join_filters, from_path) do
+    from_path = if joined_path?(query, from_path), do: from_path, else: []
+
+    relationships =
+      resource
+      |> relationship_path_to_relationships(relationship_path)
+      |> Enum.drop(length(from_path))
 
     relationships
-    |> Enum.reduce_while({:ok, query, [], %{}}, fn relationship, {:ok, query, path, bindings} ->
+    |> Enum.reduce_while({:ok, query, from_path, %{}}, fn relationship,
+                                                          {:ok, query, path, bindings} ->
       full_path = path ++ [relationship.name]
 
       case join_relationship(
@@ -304,6 +312,12 @@ defmodule AshSql.Join do
       {:ok, query, _path, bindings} -> {:ok, query, bindings}
       {:error, error} -> {:error, error}
     end
+  end
+
+  defp joined_path?(query, path) do
+    Enum.any?(query.__ash_bindings__.bindings, fn {_binding, data} ->
+      data.path == path && data.type in [:left, :inner]
+    end)
   end
 
   defp with_join_binding({:ok, query}, binding), do: {:ok, query, binding}

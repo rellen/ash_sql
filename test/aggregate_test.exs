@@ -170,6 +170,7 @@ defmodule AshSql.AggregateTest do
       calculate(:known_plays, :integer, expr(if is_nil(plays), do: 0, else: plays))
       calculate(:play_time, :integer, expr(plays * media.duration))
       calculate(:media_count, :integer, expr(count(media) + 1))
+      calculate(:first_play_time, :integer, expr(plays * first(media, field: :duration)))
     end
 
     actions do
@@ -746,6 +747,13 @@ defmodule AshSql.AggregateTest do
         )
 
       assert subquery_joins(query) == [inner: [:tracks], left: [:tracks, :media]]
+    end
+
+    # Joining the tracks again for the first aggregate multiplies the aggregated rows.
+    test "the calculation's first aggregates are joined from the resource that is aggregated" do
+      query = tracks_aggregate_query(:count, field: :first_play_time)
+
+      assert subquery_joins(query) == [inner: [:tracks], first_aggregate: [:tracks, :media]]
     end
   end
 
