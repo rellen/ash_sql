@@ -35,12 +35,14 @@ defmodule AshSql.AggregateTest do
   defmodule SqlRepo do
     def config, do: []
 
-    def one(_query, opts) do
+    def one(query, opts) do
+      send(self(), {:repo_query, :one, query})
       send(self(), {:repo_opts, opts})
       %{}
     end
 
-    def exists?(_query, opts) do
+    def exists?(query, opts) do
+      send(self(), {:repo_query, :exists?, query})
       send(self(), {:repo_opts, opts})
       true
     end
@@ -332,6 +334,37 @@ defmodule AshSql.AggregateTest do
 
         refute_received {:repo_opts, _}
       end
+    end
+
+    test "the filter that grouped aggregates share does not apply to the other aggregates" do
+      aggregates =
+        for {name, kind, value} <- [
+              {:first_count, :count, "shared"},
+              {:second_count, :count, "shared"},
+              {:exists, :exists, "own"}
+            ] do
+          query = Ash.Query.filter(Member, name == ^value)
+          {:ok, aggregate} = Ash.Query.Aggregate.new(Member, name, kind, query: query)
+          aggregate
+        end
+
+      query =
+        Ecto.Query.from(row in "records", as: ^0)
+        |> AshSql.Bindings.default_bindings(Member, SqlImplementation, %{})
+
+      assert {:ok, _} =
+               AshSql.AggregateQuery.run_aggregate_query(
+                 query,
+                 aggregates,
+                 Member,
+                 SqlImplementation
+               )
+
+      assert_received {:repo_query, :one, grouped_query}
+      assert "shared" in bound_values(grouped_query)
+
+      assert_received {:repo_query, :exists?, exists_query}
+      assert bound_values(exists_query) == ["own"]
     end
 
     test "add_single_aggs/5 keeps the repo options when it rebuilds a distinct query" do

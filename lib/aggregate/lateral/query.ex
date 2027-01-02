@@ -32,30 +32,7 @@ defmodule AshSql.Aggregate.Lateral.Query do
         {:error, error}
 
       {:ok, query} ->
-        query =
-          if query.distinct || query.limit || query.offset do
-            query =
-              query
-              |> Ecto.Query.exclude(:select)
-              |> maybe_exclude_subquery_order()
-              |> Map.put(:windows, [])
-
-            root_binding = query.__ash_bindings__.root_binding
-
-            # the original query's joins are inside the subquery, so only the root
-            # binding can be referenced from the outer query
-            from(row in subquery(query), as: ^root_binding, select: %{})
-            |> Map.put(:__ash_bindings__, %{
-              query.__ash_bindings__
-              | bindings: Map.take(query.__ash_bindings__.bindings, [root_binding])
-            })
-          else
-            query
-            |> Ecto.Query.exclude(:select)
-            |> Ecto.Query.exclude(:order_by)
-            |> Map.put(:windows, [])
-            |> Ecto.Query.select(%{})
-          end
+        query = prepare_query(query)
 
         group_query =
           Enum.reduce_while(
@@ -108,8 +85,37 @@ defmodule AshSql.Aggregate.Lateral.Query do
                 )
             end
 
+          # the shared filter only belongs to the grouped aggregates
+          query = prepare_query(original_query)
+
           {:ok, add_single_aggs(result, resource, query, cant_group, implementation)}
         end
+    end
+  end
+
+  defp prepare_query(query) do
+    if query.distinct || query.limit || query.offset do
+      query =
+        query
+        |> Ecto.Query.exclude(:select)
+        |> maybe_exclude_subquery_order()
+        |> Map.put(:windows, [])
+
+      root_binding = query.__ash_bindings__.root_binding
+
+      # the original query's joins are inside the subquery, so only the root
+      # binding can be referenced from the outer query
+      from(row in subquery(query), as: ^root_binding, select: %{})
+      |> Map.put(:__ash_bindings__, %{
+        query.__ash_bindings__
+        | bindings: Map.take(query.__ash_bindings__.bindings, [root_binding])
+      })
+    else
+      query
+      |> Ecto.Query.exclude(:select)
+      |> Ecto.Query.exclude(:order_by)
+      |> Map.put(:windows, [])
+      |> Ecto.Query.select(%{})
     end
   end
 
